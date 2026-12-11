@@ -167,7 +167,7 @@ HF_UIASingleQuoted(text) {
 }
 
 HF_UIASelectorExpression(raw, curVar := "$cur") {
-    map := Map(
+    props := Map(
         "automationid", "AutomationId",
         "name", "Name",
         "classname", "ClassName",
@@ -178,12 +178,12 @@ HF_UIASelectorExpression(raw, curVar := "$cur") {
         return "$true"
     checks := []
     for pair in pairs {
-        if !map.Has(pair.key)
+        if !props.Has(pair.key)
             continue
         if (pair.key = "controltype")
             checks.Push("((" curVar ".ControlType) -and (" curVar ".ControlType.ProgrammaticName -eq " HF_UIASingleQuoted(pair.val) "))")
         else
-            checks.Push("(" curVar "." map[pair.key] " -eq " HF_UIASingleQuoted(pair.val) ")")
+            checks.Push("(" curVar "." props[pair.key] " -eq " HF_UIASingleQuoted(pair.val) ")")
     }
     if !checks.Length
         return "$true"
@@ -191,11 +191,13 @@ HF_UIASelectorExpression(raw, curVar := "$cur") {
     i := 2
     while (i <= checks.Length) {
         expr .= " -and " checks[i]
-        i++ }
+        i++
+    }
     return expr
 }
 
-HF_UIABuildWebActionSource(processName, windowTitle, inputSelector, submitSelector, text) { processName := Trim(processName)
+HF_UIABuildWebActionSource(processName, windowTitle, inputSelector, submitSelector, text) {
+    processName := Trim(processName)
     if (processName = "")
         processName := "chrome"
     processName := RegExReplace(processName, "i)\.exe$", "")
@@ -221,27 +223,143 @@ HF_UIABuildWebActionSource(processName, windowTitle, inputSelector, submitSelect
     ps .= "foreach ($el in $all) { $cur = $el.Current; if (& $hfInputExpr $cur) { $input = $el; break } }`n"
     ps .= "if (-not $input) { exit 4 }`n"
     ps .= "try { $vp = $input.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); if ($vp) { $vp.SetValue($hfText) } else { exit 5 } } catch { exit 5 }`n"
-    ps .= "if (" HF_UIASingleQuoted(Trim(submitSelector)) " -ne '') {`n"
-    ps .= "  $clicked = $false`n"
-    ps .= "  foreach ($el in $all) { $cur = $el.Current; if (& $hfSubmitExpr $cur) {`n"
-    ps .= "    try { $ip = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern); if ($ip) { $ip.Invoke(); $clicked = $true; break } } catch {}`n"
-    ps .= "  } }`n"
-    ps .= "  if (-not $clicked) { exit 6 }`n"
-    ps .= "}`n"
+    ps .= "try { $input.SetFocus() } catch {}`n"
     ps .= "'ok'`n"
     return ps
 }
 
 HF_UIARunPowerShell(command) {
-    sh := ComObject("WScript.Shell")
-    ex := sh.Exec(command)
-    while (ex.Status = 0)
-        Sleep(10)
+    code := RunWait(command, , "Hide")
     return {
-        code: ex.ExitCode,
-        out: ex.StdOut.ReadAll(),
-        err: ex.StdErr.ReadAll()
+        code: code,
+        out: "",
+        err: ""
     }
+}
+
+HF_UIAResolveProcessExe(processName) {
+    candidate := Trim(processName)
+    if (candidate = "")
+        candidate := "chrome.exe"
+    if RegExMatch(candidate, 'i)^\s*("[^"]+\.exe"|[^ ]+\.exe)', &m)
+        candidate := Trim(m[1], '"')
+    SplitPath candidate, &exe
+    return (exe != "") ? exe : candidate
+}
+
+HF_UIAForceForeground(hwnd) {
+    if !hwnd
+        return false
+    try WinShow("ahk_id " hwnd)
+    try WinRestore("ahk_id " hwnd)
+
+    fg := DllCall("user32\GetForegroundWindow", "ptr")
+    curTid := DllCall("kernel32\GetCurrentThreadId", "uint")
+    fgTid := fg ? DllCall("user32\GetWindowThreadProcessId", "ptr", fg, "uint*", 0, "uint") : 0
+    tgtTid := DllCall("user32\GetWindowThreadProcessId", "ptr", hwnd, "uint*", 0, "uint")
+
+    attachedFg := false
+    attachedTgt := false
+    if (fgTid && fgTid != curTid)
+        attachedFg := DllCall("user32\AttachThreadInput", "uint", curTid, "uint", fgTid, "int", 1)
+    if (tgtTid && tgtTid != curTid && tgtTid != fgTid)
+        attachedTgt := DllCall("user32\AttachThreadInput", "uint", curTid, "uint", tgtTid, "int", 1)
+
+    DllCall("user32\AllowSetForegroundWindow", "uint", 0xFFFFFFFF)
+    try SendEvent("{Alt down}{Alt up}")
+    DllCall("user32\SetWindowPos", "ptr", hwnd, "ptr", -1, "int", 0, "int", 0, "int", 0, "int", 0, "uint", 0x0043)
+    DllCall("user32\SetWindowPos", "ptr", hwnd, "ptr", -2, "int", 0, "int", 0, "int", 0, "int", 0, "uint", 0x0043)
+
+    DllCall("user32\BringWindowToTop", "ptr", hwnd)
+    DllCall("user32\SetForegroundWindow", "ptr", hwnd)
+    DllCall("user32\SetActiveWindow", "ptr", hwnd)
+    try WinActivate("ahk_id " hwnd)
+
+    if attachedTgt
+        DllCall("user32\AttachThreadInput", "uint", curTid, "uint", tgtTid, "int", 0)
+    if attachedFg
+        DllCall("user32\AttachThreadInput", "uint", curTid, "uint", fgTid, "int", 0)
+
+    Sleep 50
+    return WinActive("ahk_id " hwnd) ? true : false
+}
+
+HF_UIAFocusProcessWindow(processName, timeoutMs := 2500) {
+    procExe := HF_UIAResolveProcessExe(processName)
+    hwnd := 0
+    deadline := A_TickCount + Max(0, timeoutMs)
+    while (A_TickCount <= deadline) {
+        wins := WinGetList("ahk_exe " procExe)
+        hwnd := 0
+        for id in wins {
+            title := ""
+            cls := ""
+            mm := 0
+            try title := WinGetTitle("ahk_id " id)
+            try cls := WinGetClass("ahk_id " id)
+            try mm := WinGetMinMax("ahk_id " id)
+            if (Trim(title) != "" && cls = "Chrome_WidgetWin_1") {
+                hwnd := id
+                break
+            }
+        }
+        if !hwnd {
+            for id in wins {
+                hwnd := id
+                break
+            }
+        }
+        if hwnd
+            break
+        Sleep(50)
+    }
+    if !hwnd
+        return false
+    try WinShow("ahk_id " hwnd)
+    try WinRestore("ahk_id " hwnd)
+
+    loop 3 {
+        try WinActivate("ahk_id " hwnd)
+        try WinWaitActive("ahk_id " hwnd, , 1)
+        if WinActive("ahk_id " hwnd)
+            return true
+        try {
+            pid := WinGetPID("ahk_id " hwnd)
+            if pid {
+                sh := ComObject("WScript.Shell")
+                sh.AppActivate(pid)
+            }
+        }
+        Sleep 80
+        if HF_UIAForceForeground(hwnd)
+            return true
+    }
+    return false
+}
+
+HF_UIAFocusPidWindow(pid, timeoutMs := 2500) {
+    if !pid
+        return false
+    hwnd := 0
+    deadline := A_TickCount + Max(0, timeoutMs)
+    while (A_TickCount <= deadline) {
+        wins := WinGetList("ahk_pid " pid)
+        hwnd := 0
+        for id in wins {
+            cls := ""
+            try cls := WinGetClass("ahk_id " id)
+            if (cls = "Chrome_WidgetWin_1") {
+                hwnd := id
+                break
+            }
+        }
+        if (!hwnd && wins.Length)
+            hwnd := wins[1]
+        if hwnd
+            break
+        Sleep(50)
+    }
+    return hwnd ? HF_UIAForceForeground(hwnd) : false
 }
 
 HF_UIAClipboardToWebAction(url, processName, windowTitle, inputSelector, submitSelector := "", delayMs := 1200) {
@@ -252,7 +370,18 @@ HF_UIAClipboardToWebAction(url, processName, windowTitle, inputSelector, submitS
     }
     if (url != "")
         Run url
+    focused := HF_UIAFocusProcessWindow(processName, 2500)
+    if (!focused && url != "") {
+        exe := HF_UIAResolveProcessExe(processName)
+        newPid := 0
+        try Run '"' exe '" --new-window "' url '"', , , &newPid
+        if newPid
+            focused := HF_UIAFocusPidWindow(newPid, 2500)
+        if !focused
+            focused := HF_UIAFocusProcessWindow(processName, 2500)
+    }
     Sleep Max(0, delayMs)
+    HF_UIAFocusProcessWindow(processName, 1000)
 
     ps1 := A_Temp "\\hf-script-uia-web-action.ps1"
     try FileDelete(ps1)
@@ -263,6 +392,15 @@ HF_UIAClipboardToWebAction(url, processName, windowTitle, inputSelector, submitS
     if (result.code != 0) {
         HF_Notify("UIA action failed (" result.code ")")
         return false
+    }
+    if (Trim(submitSelector) != "") {
+        HF_UIAFocusProcessWindow(processName, 1000)
+        Sleep 150
+        Send "^a"
+        Sleep 50
+        Send "^v"
+        Sleep 250
+        Send "{Enter}"
     }
     HF_Notify("UIA action sent")
     return true

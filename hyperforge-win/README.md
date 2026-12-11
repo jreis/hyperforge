@@ -56,13 +56,15 @@ Caps is held as **Ctrl+Alt+Shift+Win** (same chord family as 4-mod Hyper on macO
 | Hyper + A | Always on top (also Ctrl+Shift+Space) |
 | Hyper + B | Minimize |
 | Hyper + P | Clipboard history (pinned/searchable) |
-| Hyper + Y | **Pin screen region** (Win+Shift+S, then stay-on-top) |
+| Hyper + Y | **Pin screen region** (drag to select; Shift at release to adjust) |
 | Hyper + J | **Scripts** — run `scripts\*.ahk` |
 | Hyper + L | **Workspaces** — save/restore named window layouts |
 | Hyper + Q | **OCR region** → clipboard |
 | Hyper + / | Cheat sheet |
 | Hyper + ; | Command bar (search + run) |
 | Hyper + F | Warp mouse to active window |
+
+For **Pin screen region** and **OCR region**, drag to select. Selection captures mouse input so dragging does not select text or interact with the app underneath. Hold Shift when releasing to refine the selection: drag its center to move it, resize from an edge or corner, then press Enter to capture; Esc cancels.
 
 macOS disambiguates the third vs. two-thirds chord with Shift (`-` vs `⇧-`). Windows'
 Hyper is a fixed Win+Ctrl+Alt+**Shift** chord (see `CapsHyper.ahk` — Shift is always
@@ -107,6 +109,18 @@ If `apps.editor_env_bootstrap` is set, HyperForge launches Neovim via a generate
 Snaps land on the **visible** window frame. Windows draws an invisible resize border around most windows; HyperForge measures it and compensates, so a half-snap sits flush with the work area. Hyper+Z undoes the last snap, or the whole tile if that was the last layout change. A window that was maximized is maximized again on undo.
 
 **Left alone on purpose:** Win+I (Settings) and Win+W (Widgets). Hyper+L is Workspaces; copy the LAN address from the command bar. Clipboard → temp file is Ctrl+Alt+Shift+W (opens LazyVim/Neovim if available). Mouse Back does not minimize unless `general.xbutton1_minimize=1` (Hyper+B always does). Chrome is not started with a remote-debugging port unless `paths.chrome_debug_port` is set.
+
+### UIAutomation scripts (Hyper + J)
+
+Use **Hyper+J** to run scripts from `scripts\`. Scripts prefixed with `UIA` are shown first in the menu.
+
+For UIAutomation web flows, scripts can call this bridge helper:
+
+`HF_UIAClipboardToWebAction(url, processName, windowTitle, inputSelector, submitSelector := "", delayMs := 1200)`
+
+Selector syntax is `key=value; key=value` with keys: `automationId`, `name`, `className`, `controlType`.
+
+Example script is included: `scripts\UIA - Google search clipboard.ahk`.
 
 **Keep-alive (off by default):** Hyper+K / Win+J nudge the mouse 1px when you've been idle, which keeps the screen from locking and Teams from going Away. That circumvents screen-lock and presence controls, which most corporate acceptable-use and security policies forbid, and EDR/UEBA tools look for the pattern. The chords aren't registered at all unless you set `[general] keepalive_enabled=1`. Don't turn it on on a work machine without written OK from IT.
 
@@ -155,8 +169,23 @@ never evict. Hyper+P opens a window over the full history: type to filter, ↑�
 the selection while the filter keeps focus, **Enter** pastes, double-click pastes a
 row, **Pin / unpin** toggles pin, **Delete** or Ctrl+Del removes the row, Esc closes.
 
-The older Ctrl+Alt+Shift+V **paste transform menu** (linefeeds↔commas, base64,
-URL encode, …) is unchanged and separate from history.
+The Ctrl+Alt+Shift+V **paste transform menu** (linefeeds↔commas, base64,
+URL encode, …) is separate from history.
+
+### Paste Markdown into email
+
+Copy Markdown, place the cursor in a rich-text email compose window, then press
+**Ctrl+Alt+Shift+V → Markdown → formatted email**. The conversion runs locally and
+pastes HTML; the clipboard also retains the original Markdown as plain text for apps
+that do not accept HTML. Use a rich-text compose mode to see formatting.
+
+The converter supports headings, paragraphs, bold, italics, strikethrough, inline
+code, fenced code blocks, links with HTTP(S) or `mailto:` destinations, blockquotes,
+basic nested lists, horizontal rules, and simple pipe tables. It is not a full
+Markdown implementation: other constructs may not format correctly, and raw HTML is
+escaped. Clipboard content marked private is refused rather than losing its privacy
+markers. As with other paste transforms, the converted clipboard remains available
+after pasting; clipboard history, if enabled, records text rather than formatting.
 
 ### Snippets
 
@@ -201,6 +230,10 @@ AutoHotkey64.exe /ErrorStdOut tests\smoke.ahk
 
 On success it prints `ok <number of checks>` and exits 0; assertion failures print `FAIL …` lines and exit 1, and an unexpected runtime error prints `ERROR …` and exits 2. `#Warn` output goes to stdout too, and `/ErrorStdOut` sends load-time errors (syntax, a missing `#Include`) to stdout instead of a dialog. To see the exit code from `cmd`, run it with `start /wait` and then `echo %ERRORLEVEL%` (in PowerShell: `Start-Process -Wait -PassThru` and read `.ExitCode`), because AutoHotkey is a GUI-subsystem program and the console doesn't wait for it. To capture the output, pipe it: `AutoHotkey64.exe /ErrorStdOut tests\smoke.ahk | more`. It covers snap-border math, undo order, clipboard history round-trip, backup JSON (including Windows paths), UUID layout, command ranking, the cheat sheet, and registration of every chord (including the opt-in keep-alive, Scripts, Workspaces and Backup). It registers real hotkeys briefly, so close a running HyperForge first. It does not press keys or move windows.
 
+For isolated Markdown checks, run `AutoHotkey64.exe /ErrorStdOut tests\markdown.ahk`. Add `--clipboard` to test the live HTML and plain-text clipboard formats; this temporarily replaces the clipboard and restores it afterwards.
+
+For the opt-in region-selection GUI regression test, run `AutoHotkey64.exe /ErrorStdOut tests\pin-selection.ahk`. It briefly moves the pointer over a test text field and checks forward/reverse drags and cancellation for mouse-input leakage, unchanged text selection, and input-shield cleanup. It restores the pointer and previously active window on exit; do not use the mouse or keyboard during the test.
+
 ## Privacy
 
 - Do **not** commit `config.ini`, `work/work.ahk`, or `legacy/*`.  
@@ -217,7 +250,7 @@ On success it prints `ok <number of checks>` and exits 0; assertion failures pri
 | Clipboard history | Hyper+V panel, persisted/pinned/searchable | Hyper+P Gui panel, opt-in, memory-only by default, pinned/searchable |
 | Space layer | Built-in (TouchCursor-style) | **TouchCursor** (external) |
 | Profiles / auto-triggers | Wi‑Fi / app / time, per-app overrides | Not ported — use `[mute]` for a coarse per-process on/off instead |
-| Region pin / OCR | Hyper+P / Hyper+O | Hyper+Y / Hyper+Q (Win+Shift+S + WinRT OCR) |
+| Region pin / OCR | Hyper+P / Hyper+O | Hyper+Y / Hyper+Q (in-app selector + WinRT OCR) |
 | Command bar / cheat sheet | Hyper+Space / Hyper+/ | Hyper+; / Hyper+/ |
 | Shortcuts / AX recipes | Built-in | Not ported — macOS-API-specific |
 | UI | SwiftUI dashboard / Doctor | Tray + config.ini + Doctor |

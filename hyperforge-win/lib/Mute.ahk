@@ -131,5 +131,5 @@ ToggleHyperPause(*) {
 
 RegisterMuteHotkeys() {
     ; Win+Esc or Hyper+Esc — pause (Esc alone is too aggressive)
-    Hotkey "#Esc", ToggleHyperPause
+    Hotkey "$#Esc", ToggleHyperPause
 }

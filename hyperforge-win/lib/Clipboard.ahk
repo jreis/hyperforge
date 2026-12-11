@@ -85,6 +85,7 @@ ShowPasteMenu(*) {
     m.Add("Tabs → linefeeds", PasteTabsToLinefeeds)
     m.Add()
     m.Add("Plain text", PastePlainText)
+    m.Add("Markdown → formatted email", PasteMarkdown)
     m.Add("Base64 encode", PasteBase64)
     m.Add("Base64 decode", PasteBase64Dec)
     m.Add("URL encode", PasteUrlEncode)
@@ -134,6 +135,29 @@ PasteTabsToLinefeeds(*) {
 }
 PastePlainText(*) {
     _pasteTransformed(A_Clipboard)
+}
+PasteMarkdown(*) {
+    if ClipHistory_IsExcluded() {
+        MsgBox("Markdown paste cannot use clipboard content marked private.", "HyperForge")
+        return
+    }
+    text := A_Clipboard
+    if (Trim(text) = "") {
+        MsgBox("Clipboard has no text to format.", "HyperForge")
+        return
+    }
+    original := ClipboardAll()
+    try SetHtmlClipboard(MarkdownToHtml(text), text)
+    catch as e {
+        try A_Clipboard := original
+        catch as restoreError {
+            MsgBox("Markdown paste failed: " e.Message "`nClipboard restore failed: " restoreError.Message, "HyperForge")
+            return
+        }
+        MsgBox("Markdown paste failed: " e.Message, "HyperForge")
+        return
+    }
+    SendPlain("^v")
 }
 PasteBase64(*) {
     _pasteTransformed(Base64Encode(A_Clipboard))

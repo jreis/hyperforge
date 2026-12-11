@@ -1,7 +1,10 @@
 ; Pin.ahk — region pin + OCR (macOS Hyper+P / Hyper+O parity)
-; Snip via Win+Shift+S, then float the capture always-on-top.
+; Select a region in-app, then float the capture always-on-top.
 
 global HF_Pins := []
+global HF_RegionSelectionHwnd := 0
+global HF_RegionSelectionInfoHwnd := 0
+global HF_RegionAdvanced := false
 
 RegisterPinHotkeys() {
     BindHyper("y", (*) => BeginRegionPin(), "send")
@@ -75,33 +78,43 @@ SaveScreenRegionImage(path, x, y, w, h) {
 }
 
 _selectScreenRegion() {
+    global HF_RegionSelectionHwnd, HF_RegionSelectionInfoHwnd, HF_RegionAdvanced
+    static hooksInstalled := false
+    if !hooksInstalled {
+        OnMessage(0x84, _regionNCHitTest)
+        OnMessage(0x83, _regionNCCalcSize)
+        OnMessage(0x0201, _regionBeginMove)
+        hooksInstalled := true
+    }
+
     dpiCtx := 0
     try dpiCtx := DllCall("SetThreadDpiAwarenessContext", "ptr", -3, "ptr")
 
-    vx := DllCall("GetSystemMetrics", "int", 76, "int")
-    vy := DllCall("GetSystemMetrics", "int", 77, "int")
-    vw := DllCall("GetSystemMetrics", "int", 78, "int")
-    vh := DllCall("GetSystemMetrics", "int", 79, "int")
+    selection := Gui("-Caption +AlwaysOnTop +Border +ToolWindow -DPIScale +Resize", "HyperForgeSelect")
+    selection.BackColor := "4aa3ff"
+    selection.SetFont("s11 cFFFFFF", "Segoe UI")
+    info := selection.AddText("Center w120 h24", "")
+    WinSetTransparent(80, selection)
+    HF_RegionSelectionHwnd := selection.Hwnd
+    HF_RegionSelectionInfoHwnd := info.Hwnd
+    HF_RegionAdvanced := false
 
-    shade := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale")
-    topBorder := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale")
-    rightBorder := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale")
-    bottomBorder := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale")
-    leftBorder := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale")
     cancelled := false
+    completed := false
+    region := ""
     x1 := y1 := x2 := y2 := 0
-
     hintMon := _cursorMonitor()
+    inputShield := Gui("-Caption +AlwaysOnTop +ToolWindow -DPIScale +E0x08000000", "HyperForge Region Input")
 
     try {
-        shade.BackColor := "000000"
-        shade.Show("NA x" vx " y" vy " w" vw " h" vh)
-        WinSetTransparent(30, shade)
-
-        for g in [topBorder, rightBorder, bottomBorder, leftBorder]
-            g.BackColor := "4aa3ff"
-
-        ShowMsg("Drag a region…  Esc cancels", hintMon)
+        vx := DllCall("GetSystemMetrics", "int", 76, "int")
+        vy := DllCall("GetSystemMetrics", "int", 77, "int")
+        vw := DllCall("GetSystemMetrics", "int", 78, "int")
+        vh := DllCall("GetSystemMetrics", "int", 79, "int")
+        ; Nonzero opacity intercepts the initial press without changing the visible desktop.
+        WinSetTransparent(1, inputShield)
+        inputShield.Show("NA x" vx " y" vy " w" vw " h" vh)
+        ShowMsg("Drag a region…  Shift at release to adjust, Esc cancels", hintMon)
         while !GetKeyState("LButton", "P") {
             if GetKeyState("Escape", "P") {
                 cancelled := true
@@ -109,12 +122,15 @@ _selectScreenRegion() {
             }
             Sleep 10
         }
+
         if !cancelled {
             _getPhysicalMousePos(&x1, &y1)
             x2 := x1
             y2 := y1
+            selection.Show("NA x" x1 " y" y1 " w10 h10")
+            prevW := prevH := 0
 
-            while true {
+            while GetKeyState("LButton", "P") {
                 if GetKeyState("Escape", "P") {
                     cancelled := true
                     break
@@ -124,33 +140,120 @@ _selectScreenRegion() {
                 y := Min(y1, y2)
                 w := Abs(x2 - x1)
                 h := Abs(y2 - y1)
-                if (w > 1 && h > 1)
-                    _showSelectionBorder(topBorder, rightBorder, bottomBorder, leftBorder, x, y, w, h)
-                if !GetKeyState("LButton", "P")
-                    break
+                selection.Move(x, y, Max(1, w), Max(1, h))
+                _updateRegionSelectionInfo(selection, info, &prevW, &prevH)
                 Sleep 10
+            }
+
+            if !cancelled && GetKeyState("Shift", "P") {
+                HF_RegionAdvanced := true
+                ShowMsg("Adjust region…  Enter captures, Esc cancels", hintMon)
+                _updateRegionSelectionInfo(selection, info, &prevW, &prevH, true)
+                while true {
+                    if GetKeyState("Escape", "P") {
+                        cancelled := true
+                        break
+                    }
+                    if GetKeyState("Enter", "P") {
+                        completed := true
+                        break
+                    }
+                    _updateRegionSelectionInfo(selection, info, &prevW, &prevH, true)
+                    Sleep 10
+                }
+            } else if !cancelled {
+                completed := true
+            }
+
+            if completed {
+                WinGetPos(&x, &y, &w, &h, "ahk_id " selection.Hwnd)
+                if (w > 8 && h > 8)
+                    region := { x: x, y: y, w: w, h: h }
             }
         }
     } finally {
-        try topBorder.Destroy()
-        try rightBorder.Destroy()
-        try bottomBorder.Destroy()
-        try leftBorder.Destroy()
-        try shade.Destroy()
-        if (dpiCtx)
-            try DllCall("SetThreadDpiAwarenessContext", "ptr", dpiCtx, "ptr")
-        _ensureCursorVisible()
+        HF_RegionAdvanced := false
+        HF_RegionSelectionHwnd := 0
+        HF_RegionSelectionInfoHwnd := 0
+        try {
+            ; Drain the release before removing its target, including cancellation mid-drag.
+            KeyWait("LButton")
+            Sleep(-1)
+        } finally {
+            selection.Destroy()
+            inputShield.Destroy()
+            if (dpiCtx)
+                DllCall("SetThreadDpiAwarenessContext", "ptr", dpiCtx, "ptr")
+            _ensureCursorVisible()
+        }
     }
 
-    if cancelled
-        return ""
-    x := Min(x1, x2)
-    y := Min(y1, y2)
-    w := Abs(x2 - x1)
-    h := Abs(y2 - y1)
-    if (w < 2 || h < 2)
-        return ""
-    return { x: x, y: y, w: w, h: h }
+    return IsObject(region) ? region : ""
+}
+
+_updateRegionSelectionInfo(selection, info, &prevW, &prevH, always := false) {
+    WinGetPos(, , &w, &h, "ahk_id " selection.Hwnd)
+    showInfo := always || (w > 60 && h > 35)
+    if (w = prevW && h = prevH && info.Visible = showInfo)
+        return
+    prevW := w
+    prevH := h
+    if showInfo {
+        info.Text := w " x " h
+        info.Move(Max(0, (w - 120) // 2), Max(0, (h - 24) // 2), 120, 24)
+        info.Visible := true
+    } else {
+        info.Visible := false
+    }
+}
+
+_regionNCHitTest(wParam, lParam, msg, hwnd) {
+    global HF_RegionSelectionHwnd, HF_RegionAdvanced
+    if (!HF_RegionAdvanced || hwnd != HF_RegionSelectionHwnd)
+        return
+
+    x := lParam << 48 >> 48
+    y := lParam << 32 >> 48
+    WinGetPos(&gx, &gy, &gw, &gh, "ahk_id " HF_RegionSelectionHwnd)
+    left := x < gx + 10
+    right := x >= gx + gw - 10
+    top := y < gy + 10
+    bottom := y >= gy + gh - 10
+
+    if top {
+        if left
+            return 0xD
+        if right
+            return 0xE
+        return 0xC
+    }
+    if bottom {
+        if left
+            return 0x10
+        if right
+            return 0x11
+        return 0xF
+    }
+    if left
+        return 0xA
+    if right
+        return 0xB
+    return 1
+}
+
+_regionNCCalcSize(wParam, lParam, msg, hwnd) {
+    global HF_RegionSelectionHwnd, HF_RegionAdvanced
+    if (HF_RegionAdvanced && hwnd = HF_RegionSelectionHwnd)
+        return 0x0300
+}
+
+_regionBeginMove(wParam, lParam, msg, hwnd) {
+    global HF_RegionSelectionHwnd, HF_RegionSelectionInfoHwnd, HF_RegionAdvanced
+    if (!HF_RegionAdvanced || (hwnd != HF_RegionSelectionHwnd && hwnd != HF_RegionSelectionInfoHwnd))
+        return
+    DllCall("ReleaseCapture")
+    PostMessage(0x00A1, 2,,, "ahk_id " HF_RegionSelectionHwnd)
+    return 0
 }
 
 _ensureCursorVisible() {
@@ -194,13 +297,6 @@ _getPhysicalMousePos(&x, &y) {
     y := NumGet(pt, 4, "int")
 }
 
-_showSelectionBorder(topBorder, rightBorder, bottomBorder, leftBorder, x, y, w, h) {
-    t := 2
-    topBorder.Show("NA x" x " y" y " w" w " h" t)
-    rightBorder.Show("NA x" (x + w - t) " y" y " w" t " h" h)
-    bottomBorder.Show("NA x" x " y" (y + h - t) " w" w " h" t)
-    leftBorder.Show("NA x" x " y" y " w" t " h" h)
-}
 CopyImageFile(path) {
     ps1 := A_Temp "\hf-clip-set.ps1"
     try FileDelete(ps1)

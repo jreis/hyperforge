@@ -67,6 +67,13 @@ RestoreHyperModifiers() {
     Send "{Blind}{Ctrl Down}{Alt Down}{Shift Down}{LWin Down}"
 }
 
+ForceReleaseHyperModifiers() {
+    global HF_CapsHyperDown
+    HF_CapsHyperDown := false
+    SetKeyDelay -1
+    Send "{Blind}{vkE8}{Ctrl Up}{Alt Up}{Shift Up}{LWin Up}"
+}
+
 ; mode:
 ;   snap — act now, swallow key-repeat, leave Hyper modifiers down for the next chord
 ;   send — wait until the trigger key is up, drop modifiers, act, then restore if Caps is held

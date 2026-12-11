@@ -21,6 +21,7 @@ SetTitleMatchMode 2
 #Include "%A_ScriptDir%\lib\CapsHyper.ahk"
 #Include "%A_ScriptDir%\lib\Apps.ahk"
 #Include "%A_ScriptDir%\lib\Explorer.ahk"
+#Include "%A_ScriptDir%\lib\Markdown.ahk"
 #Include "%A_ScriptDir%\lib\Clipboard.ahk"
 #Include "%A_ScriptDir%\lib\Network.ahk"
 #Include "%A_ScriptDir%\lib\Window.ahk"

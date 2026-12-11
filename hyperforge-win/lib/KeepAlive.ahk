@@ -24,7 +24,7 @@ ToggleKeepAlive(*) {
         ShowMsg("Keep-alive is off — set [general] keepalive_enabled=1 (check policy first)")
         return
     }
-    mins := HFConfig.GetInt("general.keepalive_minutes", 5)
+    mins := Max(1, Min(HFConfig.GetInt("general.keepalive_minutes", 3), 4))
     period := mins * 60 * 1000
     if !HF_KeepAliveOn {
         SetTimer(KeepAliveTick, period)
@@ -38,6 +38,8 @@ ToggleKeepAlive(*) {
 }
 
 KeepAliveTick() {
-    if (A_TimeIdlePhysical > 60000)
+    if (A_TimeIdlePhysical > 30000) {
         MouseMove 1, 0, 0, "R"
+        MouseMove -1, 0, 0, "R"
+    }
 }

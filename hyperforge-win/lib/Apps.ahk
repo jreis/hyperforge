@@ -105,7 +105,7 @@ _PowerShellSingleQuoted(s) {
 }
 
 WriteNvimPowerShellLauncher(editor, args := "", includeBootstrapImport := true) {
-    path := A_Temp "\\hf-nvim-launch.ps1"
+    path := A_Temp "\hf-nvim-launch.ps1"
     body := "if (Test-Path $PROFILE) { . $PROFILE }`r`n"
     bootstrap := Trim(HFConfig.Get("apps.editor_env_bootstrap", ""))
     if (includeBootstrapImport && bootstrap != "") {
@@ -146,7 +146,7 @@ LaunchNvimInTerminal(editor, args := "") {
 }
 
 WriteNvimCmdLauncher(bootstrap, editor, args := "", shell := "") {
-    path := A_Temp "\\hf-nvim-launch.cmd"
+    path := A_Temp "\hf-nvim-launch.cmd"
     body := "@echo off`r`n"
     body .= bootstrap "`r`n"
     shellExe := StrLower(ExeNameFromCommand(shell))

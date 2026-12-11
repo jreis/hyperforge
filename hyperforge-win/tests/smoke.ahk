@@ -19,6 +19,7 @@
 #Include "%A_ScriptDir%\..\lib\Snippets.ahk"
 #Include "%A_ScriptDir%\..\lib\Apps.ahk"
 #Include "%A_ScriptDir%\..\lib\Explorer.ahk"
+#Include "%A_ScriptDir%\..\lib\Markdown.ahk"
 #Include "%A_ScriptDir%\..\lib\Clipboard.ahk"
 #Include "%A_ScriptDir%\..\lib\Scroll.ahk"
 #Include "%A_ScriptDir%\..\lib\QuickMenu.ahk"
@@ -49,7 +50,7 @@ SmokeCleanup(reason, code) {
 ; Any uncaught error: print it and exit 2 instead of showing a dialog.
 OnError(SmokeOnError)
 SmokeOnError(e, mode) {
-    FileAppend("ERROR " e.Message " (" e.What " line " e.Line ")`n", "*")
+    FileAppend("ERROR " e.Message " (" e.What " line " e.Line " " e.File "`n" e.Stack "`n", "*")
     ExitApp(2)
     return 1
 }
@@ -75,6 +76,7 @@ AssertEq(got, want, msg) {
 
 dir := A_Temp "\hf-smoke-cfg"
 DirCreate dir
+try FileDelete(dir "\config.ini")
 HFConfig.Init(dir)
 HFConfig.data["general.toasts"] := "0"
 
@@ -91,6 +93,9 @@ HFConfig.data["general.keepalive_minutes"] := "nope"
 AssertEq(HFConfig.GetInt("general.keepalive_minutes", 5), 5, "bad int falls back")
 HFConfig.data["clipboard.max_items"] := "15"
 AssertEq(HFConfig.GetInt("clipboard.max_items", 20), 15, "int 15")
+HFConfig.Set("plugins.persisted.enabled", "0", true)
+HFConfig.Init(dir)
+Assert(!HFConfig.GetBool("plugins.persisted.enabled", true), "persisted bool reload")
 
 ; ── snap geometry ───────────────────────────────────────────────────────
 m := FrameMarginsFromRects(100, 50, 800, 600, 107, 50, 893, 643)
@@ -152,13 +157,13 @@ Assert(InStr(ExeNameFromCommand('"C:\Program Files\Google\Chrome\Application\chr
 HFConfig.data["apps.editor_env_bootstrap"] := ""
 nvimCmd := EditorLaunchCommand("nvim.exe")
 Assert(InStr(nvimCmd, 'wt powershell.exe -NoLogo -NoExit -File "' A_Temp '\hf-nvim-launch.ps1"') = 1, "nvim launch via powershell file")
-psLauncherPath := A_Temp "\\hf-nvim-launch.ps1"
+psLauncherPath := A_Temp "\hf-nvim-launch.ps1"
 psLauncherText := FileRead(psLauncherPath)
 Assert(!InStr(psLauncherText, "$hfBootstrap ="), "nvim launcher has no bootstrap when unset")
 HFConfig.data["apps.editor_env_bootstrap"] := 'call "%USERPROFILE%\dev\env.cmd"'
 nvimCmd2 := EditorLaunchCommand("nvim.exe")
 Assert(InStr(nvimCmd2, 'wt cmd.exe /d /k "' A_Temp '\hf-nvim-launch.cmd"') = 1, "nvim launch via cmd script with bootstrap set")
-cmdLauncherPath := A_Temp "\\hf-nvim-launch.cmd"
+cmdLauncherPath := A_Temp "\hf-nvim-launch.cmd"
 cmdLauncherText := FileRead(cmdLauncherPath)
 Assert(InStr(cmdLauncherText, 'call "%USERPROFILE%\dev\env.cmd"'), "nvim cmd launcher embeds bootstrap")
 AssertEq(EditorLaunchCommand("notepad.exe"), "notepad.exe", "gui editor launch direct")
@@ -172,6 +177,28 @@ Assert(enc != "", "base64 produced")
 Assert(!InStr(enc, "`n") && !InStr(enc, "`r"), "base64 has no line break")
 AssertEq(Base64Decode(enc), sample, "base64 round trip")
 AssertEq(NormalizeNewlines("a`r`nb`nc`rd"), "a`nb`nc`nd", "newlines")
+
+; ── Markdown email paste ────────────────────────────────────────────────
+tick := Chr(96)
+AssertEq(MarkdownInline('**bold** and *italic* and ~~old~~'), '<strong>bold</strong> and <em>italic</em> and <del>old</del>', 'markdown emphasis')
+AssertEq(MarkdownInline(tick '<x>' tick ' & <script>'), '<code>&lt;x&gt;</code> &amp; &lt;script&gt;', 'markdown escapes HTML and code')
+AssertEq(MarkdownInline('[site](https://example.com/?a=1&b=2)'), '<a href="https://example.com/?a=1&amp;b=2">site</a>', 'markdown link')
+AssertEq(MarkdownInline('[bad](javascript:alert)'), '[bad](javascript:alert)', 'markdown rejects unsafe link')
+AssertEq(MarkdownInline('\*literal\*'), '*literal*', 'markdown escaped markers')
+AssertEq(MarkdownToHtml('# Hello`n`nFirst`nsecond'), '<h1>Hello</h1><p>First<br>second</p>', 'markdown headings and paragraphs')
+AssertEq(MarkdownToHtml('- one`n  - child`n- two'), '<ul><li>one<ul><li>child</li></ul></li><li>two</li></ul>', 'markdown nested list')
+AssertEq(MarkdownToHtml('3. three`n4. four'), '<ol start="3"><li>three</li><li>four</li></ol>', 'markdown numbered list start')
+AssertEq(MarkdownToHtml('> quoted`n`n---'), '<blockquote><p>quoted</p></blockquote><hr>', 'markdown quote and rule')
+AssertEq(MarkdownToHtml(tick tick tick '`n<x>&`n' tick tick tick), '<pre><code>&lt;x&gt;&amp;</code></pre>', 'markdown fenced code')
+AssertEq(MarkdownToHtml('| Name | Value |`n| --- | --- |`n| A | **B** |'), '<table border="1" cellspacing="0" cellpadding="4"><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>A</td><td><strong>B</strong></td></tr></tbody></table>', 'markdown table')
+fragment := '<p>héllo 日本語</p>'
+cfHtml := HtmlClipboardData(fragment)
+RegExMatch(cfHtml, 'StartHTML:(\d+)\r\nEndHTML:(\d+)\r\nStartFragment:(\d+)\r\nEndFragment:(\d+)', &offsets)
+cfBuf := Buffer(StrPut(cfHtml, 'UTF-8'))
+StrPut(cfHtml, cfBuf, 'UTF-8')
+AssertEq(StrGet(cfBuf.Ptr + Integer(offsets[3]), Integer(offsets[4]) - Integer(offsets[3]), 'UTF-8'), fragment, 'HTML fragment byte offsets')
+AssertEq(StrGet(cfBuf.Ptr + Integer(offsets[1]), 6, 'UTF-8'), '<html>', 'HTML start byte offset')
+AssertEq(Integer(offsets[2]), cfBuf.Size - 1, 'HTML end byte offset')
 
 guid := Buffer(16, 0)
 bytes := [0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]
@@ -197,6 +224,63 @@ AssertEq(ResolveSnippetTokens("{{env:HF_SMOKE_ENV}}"), "{{env:PATH}}", "env valu
 AssertEq(ResolveSnippetTokens("{{env:HF_NO_SUCH_ENV_ZZ}}"), "{{env:HF_NO_SUCH_ENV_ZZ}}", "missing env stays")
 AssertEq(ResolveSnippetTokens("{{env:NOT-A}}"), "{{env:NOT-A}}", "illegal env name stays")
 Assert(ResolveSnippetTokens("{{env:PATH}}") != "{{env:PATH}}", "env PATH expands")
+
+; ── plugin sdk/loader ───────────────────────────────────────────────────
+pluginMeta := ParsePluginMetadata(
+    "; @name Smoke Plugin`n"
+    . "; @id smoke.plugin`n"
+    . "; @version 2.0.0`n"
+    . "; @description plugin metadata parser test"
+)
+AssertEq(pluginMeta["name"], "Smoke Plugin", "plugin name parsed")
+AssertEq(pluginMeta["id"], "smoke.plugin", "plugin id parsed")
+AssertEq(pluginMeta["version"], "2.0.0", "plugin version parsed")
+AssertEq(pluginMeta["description"], "plugin metadata parser test", "plugin description parsed")
+
+HFConfig.data["paths.plugins_dir"] := SmokePluginsDir
+SeedBuiltInPlugins()
+plugins := DiscoverPlugins()
+Assert(plugins.Length >= 1, "plugin seeded")
+example := plugins[1]
+Assert(PluginEnabled(example), "plugin default enabled")
+HFConfig.data["plugins." example["id"] ".enabled"] := "0"
+Assert(!PluginEnabled(example), "plugin disable flag honored")
+TogglePluginEnabled(example)
+Assert(PluginEnabled(example), "plugin toggle flips on")
+TogglePluginEnabled(example)
+Assert(!PluginEnabled(example), "plugin toggle flips off")
+AssertEq(PluginSlug("My Cool Plugin!"), "my-cool-plugin", "plugin slug")
+AssertEq(PluginFileName('Bad:/\\*?"<>|  Name'), "Bad Name", "plugin file name sanitized")
+newPluginPath := CreatePluginScaffold("My New Plugin")
+Assert(newPluginPath != "" && FileExist(newPluginPath), "plugin scaffold created")
+newPluginText := FileRead(newPluginPath)
+Assert(InStr(newPluginText, "; @name My New Plugin"), "plugin scaffold name")
+Assert(InStr(newPluginText, "; @id my-new-plugin"), "plugin scaffold id")
+samePath := CreatePluginScaffold("My New Plugin")
+AssertEq(samePath, newPluginPath, "plugin scaffold stable path")
+
+; ── ui automation inspect command generation ─────────────────────────────
+uiaCmd := BuildUiInspectPowerShellCommand("C:\tmp path\inspect.ps1")
+Assert(InStr(uiaCmd, 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\tmp path\inspect.ps1"'), "uia inspect command")
+selPairs := UiSelectorPairs("automationId=q; name=Search box `; badpair `; controlType=ControlType.Edit")
+AssertEq(selPairs.Length, 3, "uia selector pair count")
+selExpr := UiSelectorMatchExpression("automationId=q;name=Search")
+Assert(InStr(selExpr, "$cur.AutomationId -eq 'q'"), "uia selector automation id")
+Assert(InStr(selExpr, "$cur.Name -eq 'Search'"), "uia selector name")
+uiaWebSource := BuildUiWebClipboardActionPowerShellSource("chrome.exe", "example", "automationId=q", "name=Search", "hello")
+Assert(InStr(uiaWebSource, "$hfProcName = 'chrome'"), "uia web process")
+Assert(InStr(uiaWebSource, "$hfTitle = 'example'"), "uia web title")
+Assert(InStr(uiaWebSource, "$hfText = 'hello'"), "uia web text")
+Assert(InStr(uiaWebSource, "ValuePattern]::Pattern"), "uia web value pattern")
+Assert(InStr(uiaWebSource, "InvokePattern]::Pattern"), "uia web invoke pattern")
+uiaSource := UiInspectTreePowerShellSource()
+Assert(InStr(uiaSource, "AutomationElement]::FocusedElement"), "uia source focused-element")
+Assert(InStr(uiaSource, "TreeWalker]::RawViewWalker"), "uia source raw walker")
+Assert(InStr(uiaSource, "id`tparent`tdepth`tcontrolType`tname`tautomationId`tclass`tpid"), "uia tree source header")
+uiaFocusSource := UiFocusedTextPowerShellSource()
+Assert(InStr(uiaFocusSource, "AutomationElement]::FocusedElement"), "uia focused element")
+Assert(InStr(uiaFocusSource, "ValuePattern]::Pattern"), "uia focused value pattern")
+Assert(InStr(uiaFocusSource, "TextPattern]::Pattern"), "uia focused text pattern")
 
 ; ── backup json ─────────────────────────────────────────────────────────
 cfg := "vscode=C:\Program Files\Code.exe`r`n,sig=Thanks,\nYour Name`nquote=`"hi`""
@@ -323,7 +407,7 @@ catch as e
     Assert(false, "space hotkey " e.Message)
 try BindHyper("Left", (*) => SnapActive(0, 0, 0.5, 1))
 catch as e
-    Assert(false, "left hotkey " e.Message " " e.What)
+    Assert(false, "left hotkey " e.Message " " String(e.What) " " e.Line)
 for step in [
     ["window", RegisterWindowHotkeys],
     ["apps", RegisterAppHotkeys],
