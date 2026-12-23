@@ -111,6 +111,35 @@ AssertEq(rect.h, 507, "visible h")
 AssertEq(ClampFrameMargin(500), 0, "absurd margin dropped")
 AssertEq(ClampFrameMargin(7), 7, "normal margin kept")
 
+src := { l: -1920, t: 0, r: 0, b: 1080 }
+dst := { l: 0, t: -200, r: 2560, b: 1240 }
+rect := MonitorMoveRect(-1440, 270, 960, 540, src, dst)
+AssertEq(rect.x, 800, "monitor centered x")
+AssertEq(rect.y, 250, "monitor centered y")
+AssertEq(rect.w, 960, "monitor preserves width")
+AssertEq(rect.h, 540, "monitor preserves height")
+scaled := MonitorMoveRect(-1440, 270, 960, 540, src, dst, 1.5)
+AssertEq(scaled.w, 1440, "monitor DPI width")
+AssertEq(scaled.h, 810, "monitor DPI height")
+small := { l: 0, t: 0, r: 800, b: 600 }
+fit := MonitorMoveRect(-1440, 270, 960, 540, src, small)
+AssertEq(fit.w, 800, "small monitor fitted width")
+AssertEq(fit.h, 450, "small monitor fitted height")
+Assert(fit.fitted, "small monitor records fit")
+position := MonitorRelativePosition({ x: -1440, y: 270, w: 960, h: 540 }, src)
+restored := MonitorMoveRect(fit.x, fit.y, fit.w, fit.h, small, dst, 1, 960, 540, position)
+AssertEq(restored.w, 960, "monitor restores width after fit")
+AssertEq(restored.h, 540, "monitor restores height after fit")
+AssertEq(restored.x, 800, "monitor restores centered x after fit")
+AssertEq(restored.y, 250, "monitor restores centered y after fit")
+Assert(!restored.fitted, "restored size fits")
+position := { x: 0.25, y: 0.75 }
+restored := MonitorMoveRect(fit.x, fit.y, fit.w, fit.h, small, dst, 1, 960, 540, position)
+AssertEq(restored.x, 400, "monitor restores off-center x after fit")
+AssertEq(restored.y, 475, "monitor restores off-center y after fit")
+fullPosition := MonitorRelativePosition({ x: 0, y: 0, w: 800, h: 600 }, small)
+Assert(fullPosition.x = 0.5 && fullPosition.y = 0.5, "full-work-area fallback centered")
+
 stack := []
 loop 9
     UndoPush(stack, [A_Index])

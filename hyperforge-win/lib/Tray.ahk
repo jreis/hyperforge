@@ -1,7 +1,7 @@
 ; Tray.ahk — HyperForge tray menu
 
 InitTray() {
-    try TraySetIcon(A_ScriptDir "\keybd.ico")
+    try TraySetIcon(A_ScriptDir "\hyperforge.ico")
     A_IconTip := "HyperForge for Windows"
     tray := A_TrayMenu
     tray.Delete()

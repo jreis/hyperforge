@@ -51,7 +51,7 @@ Caps is held as **Ctrl+Alt+Shift+Win** (same chord family as 4-mod Hyper on macO
 | Hyper + I / O | Left / right **two-thirds** |
 | Hyper + U | **Almost-max** (~90% centered) |
 | Hyper + . | Center window (keep size) |
-| Hyper + Z | Undo last snap or tile layout |
+| Hyper + Z | Undo last snap, tile layout, or monitor move |
 | Hyper + ] / [ | Next / previous monitor |
 | Hyper + A | Always on top (also Ctrl+Shift+Space) |
 | Hyper + B | Minimize |
@@ -63,6 +63,8 @@ Caps is held as **Ctrl+Alt+Shift+Win** (same chord family as 4-mod Hyper on macO
 | Hyper + / | Cheat sheet |
 | Hyper + ; | Command bar (search + run) |
 | Hyper + F | Warp mouse to active window |
+
+Monitor moves briefly hide the window and preserve its DPI-adjusted size and relative position. If a smaller screen cannot fit it, HyperForge scales it down and restores its previous size and position when it fits again. Manually moving or resizing the window updates the saved placement. Maximized windows stay maximized, and Hyper+Z can undo the move.
 
 For **Pin screen region** and **OCR region**, drag to select. Selection captures mouse input so dragging does not select text or interact with the app underneath. Hold Shift when releasing to refine the selection: drag its center to move it, resize from an edge or corner, then press Enter to capture; Esc cancels.
 
@@ -102,7 +104,7 @@ almost-max get their own keys (I / O / U) instead.
 
 If `Hyper + N` opens Neovim but compilers/toolchains are missing, set `[apps] editor_env_bootstrap` in `config.ini` to a command that prepares your shell environment before launch (for example `call "%USERPROFILE%\dev\env.cmd"`). HyperForge runs that bootstrap in `cmd.exe` and then starts your preferred editor.
 
-When the preferred editor is Neovim/LazyVim, HyperForge launches it through your configured terminal (`paths.terminal`, default `wt`) and shell (`paths.terminal_shell`, default `powershell.exe`) so it inherits shell/profile environment closer to manual terminal launches.
+When the preferred editor is Neovim/LazyVim, HyperForge launches it through your configured terminal (`paths.terminal`, default `wt`) and shell (`paths.terminal_shell`, default `powershell.exe`) so it inherits shell/profile environment closer to manual terminal launches. Hyper+N moves that terminal window to the monitor under the mouse before starting Neovim.
 
 If `apps.editor_env_bootstrap` is set, HyperForge launches Neovim via a generated `cmd` script (`<bootstrap>` then `nvim`) inside Windows Terminal, so compiler/toolchain environment from the bootstrap command is applied in the same session.
 
@@ -231,6 +233,8 @@ AutoHotkey64.exe /ErrorStdOut tests\smoke.ahk
 On success it prints `ok <number of checks>` and exits 0; assertion failures print `FAIL …` lines and exit 1, and an unexpected runtime error prints `ERROR …` and exits 2. `#Warn` output goes to stdout too, and `/ErrorStdOut` sends load-time errors (syntax, a missing `#Include`) to stdout instead of a dialog. To see the exit code from `cmd`, run it with `start /wait` and then `echo %ERRORLEVEL%` (in PowerShell: `Start-Process -Wait -PassThru` and read `.ExitCode`), because AutoHotkey is a GUI-subsystem program and the console doesn't wait for it. To capture the output, pipe it: `AutoHotkey64.exe /ErrorStdOut tests\smoke.ahk | more`. It covers snap-border math, undo order, clipboard history round-trip, backup JSON (including Windows paths), UUID layout, command ranking, the cheat sheet, and registration of every chord (including the opt-in keep-alive, Scripts, Workspaces and Backup). It registers real hotkeys briefly, so close a running HyperForge first. It does not press keys or move windows.
 
 For isolated Markdown checks, run `AutoHotkey64.exe /ErrorStdOut tests\markdown.ahk`. Add `--clipboard` to test the live HTML and plain-text clipboard formats; this temporarily replaces the clipboard and restores it afterwards.
+
+For the monitor-move regression test, run `AutoHotkey64.exe /ErrorStdOut tests\window-monitor.ahk`. It moves a separate-process test window between monitors, checks that resizing occurs while hidden, and restores the previously active window; at least two monitors are required for the live checks.
 
 For the opt-in region-selection GUI regression test, run `AutoHotkey64.exe /ErrorStdOut tests\pin-selection.ahk`. It briefly moves the pointer over a test text field and checks forward/reverse drags and cancellation for mouse-input leakage, unchanged text selection, and input-shield cleanup. It restores the pointer and previously active window on exit; do not use the mouse or keyboard during the test.
 

@@ -4,6 +4,7 @@ work/work.ahk
 work/*.ini
 legacy/**
 *.ico
+!hyperforge.ico
 
 # OS
 Thumbs.db

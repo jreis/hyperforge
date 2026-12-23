@@ -96,6 +96,53 @@ TerminalProcessHint(term) {
     return exe
 }
 
+MouseMonitorIndex() {
+    MouseGetPos(&mx, &my)
+    primary := MonitorGetPrimary()
+    Loop MonitorGetCount() {
+        MonitorGet(A_Index, &l, &t, &r, &b)
+        if (mx >= l && mx < r && my >= t && my < b)
+            return A_Index
+    }
+    return primary
+}
+
+MoveTerminalToMonitor(hwnd, monitor) {
+    if (!hwnd || monitor < 1 || monitor > MonitorGetCount())
+        return false
+
+    MonitorGetWorkArea(monitor, &l, &t, &r, &b)
+    wasMaximized := false
+    try wasMaximized := (WinGetMinMax("ahk_id " hwnd) = 1)
+    try WinGetPos(&x, &y, &w, &h, "ahk_id " hwnd)
+    catch
+        return false
+
+    centerX := x + w // 2
+    centerY := y + h // 2
+    if (centerX >= l && centerX < r && centerY >= t && centerY < b)
+        return true
+
+    if wasMaximized {
+        try WinRestore("ahk_id " hwnd)
+        Sleep 100
+        try WinGetPos(&x, &y, &w, &h, "ahk_id " hwnd)
+        catch
+            return false
+    }
+    if (w <= 0 || h <= 0)
+        return false
+
+    x := l + Max(0, (r - l - w) // 2)
+    y := t + Max(0, (b - t - h) // 2)
+    try WinMove(x, y, w, h, "ahk_id " hwnd)
+    catch
+        return false
+    if wasMaximized
+        try WinMaximize("ahk_id " hwnd)
+    return true
+}
+
 _PowerShellEscapeForDoubleQuotes(s) {
     return StrReplace(s, Chr(34), '`"')
 }
@@ -130,12 +177,15 @@ WriteNvimPowerShellLauncher(editor, args := "", includeBootstrapImport := true) 
 LaunchNvimInTerminal(editor, args := "") {
     term := HFConfig.Path("terminal", "wt")
     processHint := TerminalProcessHint(term)
+    monitor := MouseMonitorIndex()
     try Run QuoteCmd(term)
     catch
         return false
 
     if !WinWaitActive("ahk_exe " processHint, , 2)
         return false
+    if !MoveTerminalToMonitor(WinExist("A"), monitor)
+        ShowMsg("Could not move terminal to the mouse monitor", monitor)
 
     cmd := "nvim"
     if (args != "")
